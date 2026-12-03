@@ -166,6 +166,26 @@ to 0.96, and effort below the label rose by one case. Respan, which was not tune
 same way. At n = 50 the effort gain is not significant (6 cases gained vs 2 lost, paired
 exact p = 0.29). Asking tier as one Jev `choice` and effort as one `score` instead of
 independent `noul` questions gained nothing beyond noise on the same cases.
+
+On 2026-12-03, `evals/sideq_trial.py` tested whether fitted decision parameters or extra
+"side questions" beat `EFFORT_BAR`, `FLOOR`, and the tier argmax. Neither did, so the rule
+above is unchanged. Both methods keep Jev's answers and pick a candidate by 5-fold
+cross-validation on the train cases. The refit tried one shared effort bar, a bar per effort
+level, and per-level bars plus tier offsets and floor. Side questions added yes/no questions
+to the same request and fed the answers to an L1 logistic rule per effort level. Round 1 had
+six questions: read-only, local, shared code, stored data, sensitive data, and production.
+Round 2 dropped local and added dev-only, revisitable, outside the team, and user-visible.
+Each round ran all 150 cases three times, with each side call paired with a plain call.
+Cross-validation kept today's constants on the three saved runs and on round 1's plain
+answers. On round 2's plain answers it chose a shared bar at 0.45, which netted -2 to 0
+held-out cases per run. Neither side round won in cross-validation. On held-out, the
+not-selected side rules netted -3 to +1 accepted efforts per run, with no effort below the
+label. Side questions added 23% to 33% to the input tokens and 1.9 to 2.4 times the
+output tokens, and did not change median latency. Identical runs flip 0 to 4 of the 150
+effort picks. The 2026-10-29 hill-climb had already scored these held-out cases once. This
+trial's diagnostics also listed held-out misses, and its script printed round 1's held-out
+result, before the round 2 questions were written.
+
 3. Missing credentials, request errors, or malformed scores trigger the next provider
    in the chain. If all attempts fail, `route` and `codex` use the first remaining harness's
    fallback pair; the Claude hook leaves the Agent call unrouted (below).
@@ -402,3 +422,4 @@ credentials and logs out of commits and use synthetic prompts for integration te
 | `pyproject.toml`, `install.sh`, `Makefile`, `scripts/`, `.github/workflows/release.yml` | Packaging, the release installer, and the release pipeline |
 | `tests/test_model_provider.py`, `tests/test_route.py`, `tests/test_codex.py`, `tests/test_report.py`, `tests/test_report_outcomes.py`, `tests/test_learn.py`, `tests/test_release.py` | Offline provider, routing, hook, launcher, report, ledger join, learn, and release-signature regression tests |
 | `evals/cases.jsonl`, `evals/test_live_routing.py` | Labeled synthetic routing cases and the live evals that score them |
+| `evals/sideq_trial.py` | The 2026-12-03 trial of fitted decision parameters and side questions: live scoring and the offline fit |
