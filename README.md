@@ -166,6 +166,21 @@ to 0.96, and effort below the label rose by one case. Respan, which was not tune
 same way. At n = 50 the effort gain is not significant (6 cases gained vs 2 lost, paired
 exact p = 0.29). Asking tier as one Jev `choice` and effort as one `score` instead of
 independent `noul` questions gained nothing beyond noise on the same cases.
+
+On 2026-12-03, `evals/sideq_trial.py` tested whether fitted decision parameters or extra
+"side questions" beat `EFFORT_BAR`, `FLOOR`, and the tier argmax. Neither did, so the rule
+above is unchanged. Both methods keep Jev's answers and choose a candidate by 5-fold
+cross-validation on the train cases, and both were scored on held-out cases that the
+2026-10-29 hill-climb had already scored once. The refit tried one shared effort bar, a bar
+per effort level, and per-level bars plus tier offsets and floor. On the three saved Jev
+runs of today's definitions, cross-validation kept today's constants. On three fresh runs
+it chose a shared bar, which lost 0 to 2 held-out cases per run. Side questions added
+yes/no questions to the same request (read-only, dev-only, shared code, stored data,
+sensitive data, production, user-visible) and fed the answers to an L1 logistic rule per
+effort level. Neither a six-question nor a nine-question list beat today's constants in
+cross-validation. On held-out they lost 2 to 6 accepted efforts per run. They added a quarter to a
+third to the input tokens and roughly doubled the output tokens, with no change in
+median latency. Identical runs flip 0 to 4 of the 150 effort picks.
 3. Missing credentials, request errors, or malformed scores trigger the next provider
    in the chain. If all attempts fail, `route` and `codex` use the first remaining harness's
    fallback pair; the Claude hook leaves the Agent call unrouted (below).
@@ -402,3 +417,4 @@ credentials and logs out of commits and use synthetic prompts for integration te
 | `pyproject.toml`, `install.sh`, `Makefile`, `scripts/`, `.github/workflows/release.yml` | Packaging, the release installer, and the release pipeline |
 | `tests/test_model_provider.py`, `tests/test_route.py`, `tests/test_codex.py`, `tests/test_report.py`, `tests/test_report_outcomes.py`, `tests/test_learn.py`, `tests/test_release.py` | Offline provider, routing, hook, launcher, report, ledger join, learn, and release-signature regression tests |
 | `evals/cases.jsonl`, `evals/test_live_routing.py` | Labeled synthetic routing cases and the live evals that score them |
+| `evals/sideq_trial.py` | The 2026-12-03 trial of fitted decision parameters and side questions: live scoring and the offline fit |
