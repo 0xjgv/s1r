@@ -177,13 +177,14 @@ six questions: read-only, local, shared code, stored data, sensitive data, and p
 Round 2 dropped local and added dev-only, revisitable, outside the team, and user-visible.
 Each round ran all 150 cases three times, with each side call paired with a plain call.
 Cross-validation kept today's constants on the three saved runs and on round 1's plain
-answers. On round 2's plain answers it chose a shared bar at 0.45, and that bar lost 0 to 2
+answers. On round 2's plain answers it chose a shared bar at 0.45, which netted -2 to 0
 held-out cases per run. Neither side round won in cross-validation. On held-out, the
 not-selected side rules netted -3 to +1 accepted efforts per run, with no effort below the
 label. Side questions added 23% to 33% to the input tokens and 1.9 to 2.4 times the
 output tokens, and did not change median latency. Identical runs flip 0 to 4 of the 150
 effort picks. The 2026-10-29 hill-climb had already scored these held-out cases once. This
-trial's diagnostics also listed held-out misses before the side questions were written.
+trial's diagnostics also listed held-out misses, and its script printed round 1's held-out
+result, before the round 2 questions were written.
 
 3. Missing credentials, request errors, or malformed scores trigger the next provider
    in the chain. If all attempts fail, `route` and `codex` use the first remaining harness's
