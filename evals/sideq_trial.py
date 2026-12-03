@@ -1,11 +1,11 @@
 """Trial: does a fitted decision rule, or added side questions, beat route.score's hand-set constants?
 
     python3 evals/sideq_trial.py fit artifacts/evals/<stamp>-typesafe.json ...   # offline, saved eval runs
-    python3 evals/sideq_trial.py score <out.json>                               # live: 300 Jev calls
+    python3 evals/sideq_trial.py score <out.json> <round>                       # live: 300 Jev calls
     python3 evals/sideq_trial.py fit <out.json> ...                             # offline, live runs
 
 `score` sends each synthetic case in cases.jsonl to typesafe/jev-1.13.0 twice, back to back, 4 cases
-at a time: once with route.BEHAVIORS (plain) and once with BEHAVIORS plus SIDE (side). It keeps the
+at a time: once with route.BEHAVIORS (plain) and once with BEHAVIORS plus one round of SIDE. It keeps the
 answers, latency, and token usage of both.
 
 `fit` keeps the model's answers and refits only the rule that turns them into a pick. Families:
@@ -41,18 +41,27 @@ TODAY = {"bars": {e: route.EFFORT_BAR for e in route.EFFORTS}, "offsets": {t: 0.
 FOLDS = 5
 UNDER_COST = 2  # an under-route counts as two misses: routing too low costs more than too high
 L1 = (0.003, 0.01, 0.03)
-SIDE = {  # Written from train-split misses only. Yes means the property is present.
-    "readonly": "The task request asks only to read, explain, investigate, review, or report, and asks for no change to code, data, or configuration.",
-    "dev_only": "The task request's work affects only developers' own environment, such as local setup, build or test tooling, CI, a debug view, or an editor, and nothing that ships to users.",
-    "revisitable": "The task request asks for a decision or recommendation that the team can easily revisit or reverse later.",
-    "outside": "The task request's work affects people or code outside the requesting team, such as customers, partners, or other teams' services.",
-    "user_visible": "A mistake in the task request's work would be visible to customers or end users.",
-    "shared": "The task request changes a shared library, public interface, API, schema, or behavior that other code, services, or people depend on.",
-    "stored_data": "The task request's work reads or writes stored production data, such as a production database, a data migration, or a backfill.",
-    "sensitive": "The task request's work touches authentication, permissions, secrets, private user data, or payments.",
-    "production": "The task request's work changes something that real users run in production, such as a deployed service, a release, or infrastructure.",
+SIDE = {  # Side questions per round, written from train-split misses. Yes means the property is present.
+    1: {
+        "readonly": "The task request asks only to read, explain, investigate, review, or report, and asks for no change to code, data, or configuration.",
+        "local": "The task request's change stays inside one file, script, test, or personal tool that no other code, service, or team relies on.",
+        "shared": "The task request changes a shared library, public interface, API, schema, or behavior that other code, services, or people depend on.",
+        "stored_data": "The task request's work reads or writes stored production data, such as a production database, a data migration, or a backfill.",
+        "sensitive": "The task request's work touches authentication, permissions, secrets, private user data, or payments.",
+        "production": "The task request's work changes something that real users run in production, such as a deployed service, a release, or infrastructure.",
+    },
+    2: {
+        "readonly": "The task request asks only to read, explain, investigate, review, or report, and asks for no change to code, data, or configuration.",
+        "dev_only": "The task request's work affects only developers' own environment, such as local setup, build or test tooling, CI, a debug view, or an editor, and nothing that ships to users.",
+        "revisitable": "The task request asks for a decision or recommendation that the team can easily revisit or reverse later.",
+        "outside": "The task request's work affects people or code outside the requesting team, such as customers, partners, or other teams' services.",
+        "user_visible": "A mistake in the task request's work would be visible to customers or end users.",
+        "shared": "The task request changes a shared library, public interface, API, schema, or behavior that other code, services, or people depend on.",
+        "stored_data": "The task request's work reads or writes stored production data, such as a production database, a data migration, or a backfill.",
+        "sensitive": "The task request's work touches authentication, permissions, secrets, private user data, or payments.",
+        "production": "The task request's work changes something that real users run in production, such as a deployed service, a release, or infrastructure.",
+    },
 }
-SIDE_BEHAVIORS = [{"id": f"side_{k}", "definition": v} for k, v in SIDE.items()]
 
 
 # --- live scoring -------------------------------------------------------------------------------
@@ -76,13 +85,15 @@ def call(text: str, behaviors: list) -> dict:
         return {"error": type(err).__name__, "elapsed_ms": round((time.monotonic() - started) * 1000)}
 
 
-def score(out: str) -> None:
+def score(out: str, side_round: int) -> None:
+    side = [{"id": f"side_{k}", "definition": v} for k, v in SIDE[side_round].items()]
+
     def one(case: dict) -> dict:  # plain then side, back to back, so the pair shares load and time
         return {"id": case["id"], "plain": call(case["text"], route.BEHAVIORS),
-                "side": call(case["text"], route.BEHAVIORS + SIDE_BEHAVIORS)}
+                "side": call(case["text"], route.BEHAVIORS + side)}
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(one, CASES))
-    Path(out).write_text(json.dumps({"model": "jev-1.13.0", "behaviors": route.BEHAVIORS, "side": SIDE_BEHAVIORS,
+    Path(out).write_text(json.dumps({"model": "jev-1.13.0", "behaviors": route.BEHAVIORS, "side": side,
                                      "results": results}, indent=1))
     print(out, sum("error" in r[k] for r in results for k in ("plain", "side")), "errors")
 
@@ -113,21 +124,27 @@ def pick_side(model: dict, p: dict) -> tuple:
     return pick_tier(TODAY, p), effort
 
 
-def logistic_l1(xs: list, ys: list, weights: list, lam: float, steps: int = 600, rate: float = 1.0) -> tuple:
-    """Weighted logistic regression with an L1 penalty on the slopes, by proximal gradient."""
-    d, total = len(xs[0]), sum(weights)
-    b, w = 0.0, [0.0] * d
+def logistic_l1(xs: list, ys: list, weights: list, lam: float, tol: float = 1e-6, steps: int = 20000) -> tuple:
+    """Weighted logistic regression with an L1 penalty on the slopes, by accelerated proximal gradient
+    (FISTA) until no coefficient moves more than tol. Features lie in [0, 1], so a step of 1 is stable."""
+    d, total = len(xs[0]) + 1, sum(weights)
+    rows = [[1.0, *x] for x in xs]  # the intercept is coefficient 0 and is not penalized
+    coef, ahead, momentum = [0.0] * d, [0.0] * d, 1.0
     for _ in range(steps):
-        gb, gw = 0.0, [0.0] * d
-        for x, y, s in zip(xs, ys, weights):
-            z = b + sum(wi * xi for wi, xi in zip(w, x))
+        grad = [0.0] * d
+        for x, y, s in zip(rows, ys, weights):
+            z = sum(c * xi for c, xi in zip(ahead, x))
             err = s * (1 / (1 + math.exp(-max(-30.0, min(30.0, z)))) - y) / total
-            gb += err
             for i in range(d):
-                gw[i] += err * x[i]
-        b -= rate * gb
-        w = [math.copysign(max(0.0, abs(wi - rate * g) - rate * lam), wi - rate * g) for wi, g in zip(w, gw)]
-    return round(b, 4), [round(wi, 4) for wi in w]
+                grad[i] += err * x[i]
+        moved = [a - g for a, g in zip(ahead, grad)]
+        new = [moved[0]] + [math.copysign(max(0.0, abs(m) - lam), m) for m in moved[1:]]
+        next_momentum = (1 + math.sqrt(1 + 4 * momentum * momentum)) / 2
+        ahead = [n + (momentum - 1) / next_momentum * (n - c) for n, c in zip(new, coef)]
+        change, coef, momentum = max(abs(n - c) for n, c in zip(new, coef)), new, next_momentum
+        if change < tol:
+            break
+    return round(coef[0], 4), [round(c, 4) for c in coef[1:]]
 
 
 def fit_side(lam: float, rows: list) -> dict:
@@ -223,7 +240,7 @@ def compare(rows: list, family: str, params: dict) -> dict:
         out[name] = {"gained": gained, "lost": lost, "net": gained - lost, "p": mcnemar(gained, lost)}
     for key in ("today", "candidate"):
         out[key] = {k: out[key][k] for k in ("n", "tier_accuracy", "under_route", "effort_accepted",
-                                             "effort_under", "effort_accuracy", "floored")}
+                                             "effort_under", "effort_accuracy")}
     return out
 
 
@@ -309,7 +326,7 @@ def main(paths: list) -> dict:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["score"]:
-        score(sys.argv[2])
+        score(sys.argv[2], int(sys.argv[3]))
     elif sys.argv[1:2] == ["fit"]:
         print(json.dumps(main(sys.argv[2:]), indent=1))
     else:
